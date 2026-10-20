@@ -9,6 +9,9 @@ xcodegen generate                           # after adding or moving a file
 xcodebuild -project Shitsurae.xcodeproj -scheme Shitsurae -configuration Debug build
 ```
 
+Builds sign with team `ZDYSZRY898`; without that certificate, append
+`CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=`, and Focus binding will not work in that build.
+
 `Shitsurae.xcodeproj` is generated and git-ignored. Adding a source file means
 regenerating it; `project.yml` is the source of truth.
 

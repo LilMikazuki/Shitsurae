@@ -41,10 +41,11 @@ Each release on the [Releases](https://github.com/LilMikazuki/Shitsurae/releases
 page is a zip archive holding `Shitsurae.app`. Unzip it and move the app to
 `Applications`.
 
-The app is signed ad hoc and not notarized, so Gatekeeper stops the first launch:
-macOS says it cannot verify the app and offers to move it to the Bin. Close that
-dialog, open System Settings → Privacy & Security, scroll to the line about
-Shitsurae and click **Open Anyway**. Or clear the quarantine flag once:
+The app is signed with a development certificate and not notarized, so Gatekeeper
+stops the first launch: macOS says it cannot verify the app and offers to move it
+to the Bin. Close that dialog, open System Settings → Privacy & Security, scroll to
+the line about Shitsurae and click **Open Anyway**. Or clear the quarantine flag
+once:
 
 ```bash
 xattr -d com.apple.quarantine /Applications/Shitsurae.app
@@ -95,6 +96,11 @@ brew install xcodegen swiftformat
 xcodegen generate
 xcodebuild -project Shitsurae.xcodeproj -scheme Shitsurae -configuration Debug build
 ```
+
+The project signs with the maintainer's development team. Without that certificate,
+add `CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=` to the `xcodebuild` line. Such a build
+works, except that a layout cannot be bound to a Focus: macOS refuses Focus filters
+from an app signed without a team.
 
 The logic lives in a Swift package that builds and tests on its own:
 
@@ -210,6 +216,12 @@ The [release workflow](.github/workflows/release.yml) refuses a tag that does
 not match the version in `Info.plist`, runs the same checks as CI, builds the
 app in Release, and publishes the zip on the Releases page, where GitHub
 shows its SHA-256.
+
+It signs the build with the certificate kept in two repository secrets:
+`APPLE_DEVELOPMENT_P12`, the certificate and its key as a base64 `.p12`, and
+`APPLE_DEVELOPMENT_P12_PASSWORD`. It refuses to publish a build without the team in
+its signature. The certificate expires on 2027-10-20; renew it and update the
+secrets before then.
 
 ## License
 

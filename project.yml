@@ -35,8 +35,8 @@ targets:
         SWIFT_VERSION: "6"
         SWIFT_STRICT_CONCURRENCY: complete
         ENABLE_HARDENED_RUNTIME: YES
-        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_IDENTITY: "Apple Development"
         CODE_SIGN_STYLE: Manual
-        DEVELOPMENT_TEAM: ""
+        DEVELOPMENT_TEAM: ZDYSZRY898
         ONLY_ACTIVE_ARCH: YES
         ARCHS: arm64
