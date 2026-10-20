@@ -12,6 +12,7 @@ public enum LogCategory: String, Equatable, Sendable {
     case hotkeys
     case autoQuit = "auto-quit"
     case launchAtLogin = "launch-at-login"
+    case focus
 }
 
 public protocol EventLog: Sendable {
