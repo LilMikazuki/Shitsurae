@@ -227,19 +227,21 @@ public final class AppModel {
         }
     }
 
-    private func quitOthers(for layout: DockLayout) {
+    @discardableResult
+    private func quitOthers(for layout: DockLayout) -> [ReopenableApp] {
         // A layout whose applications are all gone writes an empty Dock, and
         // "everything outside an empty layout" is every app the user has open.
-        guard !layout.dockState(skippingMissing: .default).apps.isEmpty else { return }
+        guard !layout.dockState(skippingMissing: .default).apps.isEmpty else { return [] }
         let kept = Set(layout.apps.map(\.bundleId))
         let quitting = quitter.runningBundleIds().subtracting(kept)
-        quitter.quit(bundleIds: quitting)
+        let asked = quitter.quit(bundleIds: quitting)
         if !quitting.isEmpty {
             log.record(
                 .notice, .autoQuit,
                 "Asked \(quitting.count) apps to quit: \(quitting.sorted().joined(separator: ", "))"
             )
         }
+        return asked
     }
 
     public func saveCurrentDock(named name: String) throws {

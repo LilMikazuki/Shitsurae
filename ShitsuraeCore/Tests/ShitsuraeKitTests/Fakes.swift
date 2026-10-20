@@ -130,28 +130,59 @@ final class FakeAppQuitter: AppQuitting, @unchecked Sendable {
     private let lock = NSLock()
     private var running: Set<String>
     private var quittedStorage: Set<String> = []
+    private var openedStorage: Set<String> = []
+    private var refusingStorage: Set<String> = []
+    private var failToOpenStorage: Set<String> = []
 
     var quitted: Set<String> {
-        lock.lock()
-        defer { lock.unlock() }
-        return quittedStorage
+        lock.withLock { quittedStorage }
+    }
+
+    var opened: Set<String> {
+        lock.withLock { openedStorage }
+    }
+
+    var refusing: Set<String> {
+        get { lock.withLock { refusingStorage } }
+        set { lock.withLock { refusingStorage = newValue } }
+    }
+
+    var failToOpen: Set<String> {
+        get { lock.withLock { failToOpenStorage } }
+        set { lock.withLock { failToOpenStorage = newValue } }
     }
 
     init(running: Set<String> = []) {
         self.running = running
     }
 
-    func runningBundleIds() -> Set<String> {
-        lock.lock()
-        defer { lock.unlock() }
-        return running
+    func launch(_ bundleId: String) {
+        lock.withLock { _ = running.insert(bundleId) }
     }
 
-    func quit(bundleIds: Set<String>) {
-        lock.lock()
-        defer { lock.unlock() }
-        quittedStorage.formUnion(bundleIds)
-        running.subtract(bundleIds)
+    func runningBundleIds() -> Set<String> {
+        lock.withLock { running }
+    }
+
+    @discardableResult
+    func quit(bundleIds: Set<String>) -> [ReopenableApp] {
+        lock.withLock {
+            quittedStorage.formUnion(bundleIds)
+            running.subtract(bundleIds.subtracting(refusingStorage))
+        }
+        return bundleIds.sorted().map {
+            ReopenableApp(bundleId: $0, url: URL(fileURLWithPath: "/Applications/\($0).app"))
+        }
+    }
+
+    func open(_ app: ReopenableApp) async throws {
+        try lock.withLock {
+            if failToOpenStorage.contains(app.bundleId) {
+                throw CocoaError(.fileNoSuchFile)
+            }
+            openedStorage.insert(app.bundleId)
+            running.insert(app.bundleId)
+        }
     }
 }
 
