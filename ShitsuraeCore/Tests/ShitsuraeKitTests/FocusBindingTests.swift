@@ -337,6 +337,134 @@ func aFocusChangeThatArrivesDuringARestartIsAppliedOnceTheRestartFinishes() asyn
     #expect(gate.applied.map { $0.apps.map(\.bundleId) } == [["base.app"]])
 }
 
+@MainActor
+private func reopenRig(quits: Set<String> = ["Work"]) throws -> Rig {
+    try rig(running: ["stray.app", "other.app", "kept.app"], quits: quits)
+}
+
+@Test @MainActor func appsAFocusQuitOpenAgainWhenItEnds() async throws {
+    let r = try reopenRig()
+    await r.model.apply(id: r.base)
+    await r.model.focusWants(r.work, source: .delivery)
+
+    await r.model.focusWants(nil, source: .delivery)
+
+    #expect(r.quitter.opened == ["stray.app", "other.app"])
+}
+
+@Test @MainActor func anAppThatRefusedToQuitIsNotOpenedAgain() async throws {
+    let r = try reopenRig()
+    r.quitter.refusing = ["stray.app"]
+    await r.model.apply(id: r.base)
+    await r.model.focusWants(r.work, source: .delivery)
+
+    await r.model.focusWants(nil, source: .delivery)
+
+    #expect(r.quitter.opened == ["other.app"])
+}
+
+@Test @MainActor func anAppAlreadyRunningWhenTheFocusEndsIsNotOpenedTwice() async throws {
+    let r = try reopenRig()
+    await r.model.apply(id: r.base)
+    await r.model.focusWants(r.work, source: .delivery)
+    r.quitter.launch("other.app")
+
+    await r.model.focusWants(nil, source: .delivery)
+
+    #expect(r.quitter.opened == ["stray.app"])
+}
+
+@Test @MainActor func aSecondFocusAddsWhatItQuitToTheList() async throws {
+    let r = try reopenRig(quits: ["Work", "Personal"])
+    await r.model.apply(id: r.base)
+    await r.model.focusWants(r.work, source: .delivery)
+    await r.model.focusWants(r.personal, source: .delivery)
+
+    await r.model.focusWants(nil, source: .delivery)
+
+    #expect(r.quitter.opened == ["stray.app", "other.app", "kept.app"])
+}
+
+@Test @MainActor func whenPuttingTheEarlierLayoutBackFailsTheAppsStillOpen() async throws {
+    let r = try reopenRig()
+    await r.model.apply(id: r.base)
+    await r.model.focusWants(r.work, source: .delivery)
+    r.engine.applyError = .write(.synchronizeFailed)
+
+    await r.model.focusWants(nil, source: .delivery)
+
+    #expect(r.quitter.opened == ["stray.app", "other.app"])
+    #expect(r.model.alert != nil)
+}
+
+@Test @MainActor func withNoLayoutAppliedBeforeTheFocusTheAppsStillOpen() async throws {
+    let r = try reopenRig()
+    await r.model.focusWants(r.work, source: .delivery)
+
+    await r.model.focusWants(nil, source: .delivery)
+
+    #expect(r.quitter.opened == ["stray.app", "other.app"])
+}
+
+@Test @MainActor func aFocusBoundToTheLayoutAlreadyAppliedStillReopensWhatItQuit() async throws {
+    let r = try reopenRig()
+    await r.model.apply(id: r.work)
+    r.quitter.launch("late.app")
+    let work = try #require(r.model.layouts.first { $0.id == r.work })
+    r.engine.stateToReturn = work.dockState(skippingMissing: .default)
+    await r.model.focusWants(r.work, source: .delivery)
+
+    await r.model.focusWants(nil, source: .delivery)
+
+    #expect(r.quitter.opened == ["late.app"])
+}
+
+@Test @MainActor func anAppThatCannotBeOpenedAgainDoesNotStopTheOthers() async throws {
+    let r = try reopenRig()
+    r.quitter.failToOpen = ["stray.app"]
+    await r.model.apply(id: r.base)
+    await r.model.focusWants(r.work, source: .delivery)
+
+    await r.model.focusWants(nil, source: .delivery)
+
+    #expect(r.quitter.opened == ["other.app"])
+    #expect(r.log.messages(.error, .focus).contains { $0.contains("stray.app") })
+    #expect(r.model.alert == nil)
+}
+
+@Test @MainActor func theReopenListSurvivesARelaunch() async throws {
+    let r = try reopenRig()
+    await r.model.apply(id: r.base)
+    await r.model.focusWants(r.work, source: .delivery)
+
+    await r.relaunch().focusWants(nil, source: .launch)
+
+    #expect(r.quitter.opened == ["stray.app", "other.app"])
+}
+
+@Test @MainActor func appsAFocusClosedAreNotOpenedUnderTheNextFocus() async throws {
+    let gate = GatedDockEngine(open: true)
+    let r = try rig(
+        running: ["stray.app", "other.app", "kept.app"], quits: ["Work", "Personal"], gated: gate
+    )
+    await r.model.apply(id: r.base)
+    await r.model.focusWants(r.work, source: .delivery)
+    gate.close()
+    let ending = Task { await r.model.focusWants(nil, source: .delivery) }
+    for _ in 0 ..< 1000 where !r.model.isChangingDock {
+        await Task.yield()
+    }
+    try #require(r.model.isChangingDock)
+
+    await r.model.focusWants(r.personal, source: .delivery)
+    gate.open()
+    await ending.value
+    #expect(r.quitter.opened.isEmpty)
+
+    await r.model.focusWants(nil, source: .delivery)
+    #expect(r.quitter.opened == ["stray.app", "other.app", "kept.app"])
+}
+
 @Test @MainActor func aLaunchThatCannotReadTheLayoutsKeepsTheFocusSession() async throws {
     let r = try rig()
     defer {

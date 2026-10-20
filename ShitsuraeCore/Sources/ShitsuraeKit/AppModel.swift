@@ -198,7 +198,10 @@ public final class AppModel {
                 """
             )
             if snapshot.quitsOtherApps, cause != .focus(quitsApps: false) {
-                quitOthers(for: snapshot)
+                let asked = quitOthers(for: snapshot)
+                if cause == .focus(quitsApps: true) {
+                    rememberForReopening(asked)
+                }
             }
             if cause == .user {
                 giveUpFocusSession(forLayoutAppliedByHand: id)
@@ -298,8 +301,47 @@ public final class AppModel {
             if let back = session.returnLayoutID, layouts.contains(where: { $0.id == back }) {
                 await change(back, cause: .focus(quitsApps: false))
             }
+            await reopen(session.reopen)
         case (.nothing, nil):
             focus.memory = memory
+        }
+    }
+
+    private func rememberForReopening(_ apps: [ReopenableApp]) {
+        var memory = focus.memory
+        guard var session = memory.session, !apps.isEmpty else { return }
+        let listed = Set(session.reopen.map(\.bundleId))
+        session.reopen += apps.filter { !listed.contains($0.bundleId) }
+        memory.session = session
+        focus.memory = memory
+    }
+
+    private func reopen(_ apps: [ReopenableApp]) async {
+        var opened: [String] = []
+        for (index, app) in apps.enumerated() {
+            if focus.memory.session != nil {
+                let rest = Array(apps[index...])
+                let waiting = rest.map(\.bundleId).joined(separator: ", ")
+                rememberForReopening(rest)
+                log.record(
+                    .notice, .focus,
+                    "Waiting for the Focus that began meanwhile to end: \(waiting)"
+                )
+                break
+            }
+            guard !quitter.runningBundleIds().contains(app.bundleId) else { continue }
+            do {
+                try await quitter.open(app)
+                opened.append(app.bundleId)
+            } catch {
+                log.record(.error, .focus, "Opening \(app.bundleId) again failed: \(error)")
+            }
+        }
+        if !opened.isEmpty {
+            log.record(
+                .notice, .focus,
+                "Opened again: \(opened.joined(separator: ", "))"
+            )
         }
     }
 
