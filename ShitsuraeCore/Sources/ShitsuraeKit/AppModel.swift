@@ -109,6 +109,8 @@ public final class AppModel {
     /// describing whichever finished last.
     public private(set) var isChangingDock = false
 
+    private var waitingFocus: (layoutID: UUID?, source: FocusSource)?
+
     private func setActiveLayout(_ id: UUID?) {
         marker.id = id
         activeLayoutID = id
@@ -175,7 +177,6 @@ public final class AppModel {
         }
         guard let snapshot = layouts.first(where: { $0.id == id }) else { return }
         isChangingDock = true
-        defer { isChangingDock = false }
         let switcher = switcher
         // The skip is allowed only for the already-active layout: the active mark is set only
         // after a successful apply including the restart, so after a refused restart there is no
@@ -226,17 +227,26 @@ public final class AppModel {
         } catch {
             raise(.failure(dockFailed(error, during: "Applying layout \(id)")))
         }
+        isChangingDock = false
+        await takeWaitingFocus()
     }
 
     public func focusWants(_ layoutID: UUID?, source: FocusSource) async {
         guard !isChangingDock else {
+            waitingFocus = (layoutID, source)
             log.record(
                 .notice, .focus,
-                "Focus request from \(source.rawValue) dropped: another Dock change is in flight"
+                "Focus request from \(source.rawValue) waits for the Dock change in flight"
             )
             return
         }
         await handleFocus(layoutID, source: source)
+    }
+
+    private func takeWaitingFocus() async {
+        guard let waiting = waitingFocus else { return }
+        waitingFocus = nil
+        await handleFocus(waiting.layoutID, source: waiting.source)
     }
 
     private func handleFocus(_ layoutID: UUID?, source: FocusSource) async {

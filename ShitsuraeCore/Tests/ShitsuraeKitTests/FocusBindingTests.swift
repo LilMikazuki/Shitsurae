@@ -42,7 +42,8 @@ private struct Rig {
 private func rig(
     running: Set<String> = [],
     quits: Set<String> = [],
-    workName: String = "Work"
+    workName: String = "Work",
+    gated: GatedDockEngine? = nil
 ) throws -> Rig {
     let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent("shitsurae-focus-\(UUID().uuidString)")
@@ -63,7 +64,7 @@ private func rig(
     let make: @MainActor () -> AppModel = {
         let model = AppModel(
             store: store,
-            switcher: SwitchService(engine: engine),
+            switcher: SwitchService(engine: gated ?? engine),
             marker: ActiveLayoutMarker(defaults: defaults),
             shortcuts: ShortcutRecorder(hotkeys: InMemoryHotkeys()),
             quitter: quitter,
@@ -284,6 +285,56 @@ func aFocusThatEndedWhileShitsuraeWasClosedPutsTheDockBackAtLaunch() async throw
 
     #expect(r.log.messages(.notice, .focus).contains { $0.contains(r.work.uuidString) })
     #expect(!r.log.messages.contains { $0.contains("Secret") })
+}
+
+@MainActor
+private func startApplyingBase(_ r: Rig) async throws -> Task<Void, Never> {
+    let first = Task { await r.model.apply(id: r.base) }
+    for _ in 0 ..< 1000 where !r.model.isChangingDock {
+        await Task.yield()
+    }
+    try #require(r.model.isChangingDock)
+    return first
+}
+
+@Test @MainActor
+func aFocusChangeThatArrivesDuringARestartIsAppliedOnceTheRestartFinishes() async throws {
+    let gate = GatedDockEngine()
+    let r = try rig(gated: gate)
+    let first = try await startApplyingBase(r)
+
+    await r.model.focusWants(r.work, source: .delivery)
+    gate.open()
+    await first.value
+
+    #expect(
+        gate.applied.map { $0.apps.map(\.bundleId) } == [["base.app"], ["work.app", "kept.app"]]
+    )
+}
+
+@Test @MainActor func ofSeveralFocusChangesDuringOneRestartOnlyTheLastTakesEffect() async throws {
+    let gate = GatedDockEngine()
+    let r = try rig(gated: gate)
+    let first = try await startApplyingBase(r)
+
+    await r.model.focusWants(r.work, source: .delivery)
+    await r.model.focusWants(r.personal, source: .delivery)
+    gate.open()
+    await first.value
+
+    #expect(gate.applied.map { $0.apps.map(\.bundleId) } == [["base.app"], ["personal.app"]])
+}
+
+@Test @MainActor func aLayoutPickedByHandDuringARestartIsStillDropped() async throws {
+    let gate = GatedDockEngine()
+    let r = try rig(gated: gate)
+    let first = try await startApplyingBase(r)
+
+    await r.model.apply(id: r.personal)
+    gate.open()
+    await first.value
+
+    #expect(gate.applied.map { $0.apps.map(\.bundleId) } == [["base.app"]])
 }
 
 @Test @MainActor func aLaunchThatCannotReadTheLayoutsKeepsTheFocusSession() async throws {

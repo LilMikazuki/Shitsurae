@@ -265,3 +265,42 @@ final class RecordingEventLog: EventLog, @unchecked Sendable {
         }
     }
 }
+
+final class GatedDockEngine: DockApplying, @unchecked Sendable {
+    private let lock = NSLock()
+    private let gate = DispatchSemaphore(value: 0)
+    private var isOpen = false
+    private var appliedStorage: [DockState] = []
+
+    var applied: [DockState] {
+        lock.withLock { appliedStorage }
+    }
+
+    func open() {
+        let wasOpen = lock.withLock {
+            defer { isOpen = true }
+            return isOpen
+        }
+        if !wasOpen {
+            gate.signal()
+        }
+    }
+
+    func read() throws(DockError) -> DockState {
+        DockState(apps: [], settings: DockSettings())
+    }
+
+    @discardableResult
+    func apply(_ state: DockState) throws(DockError) -> DockApplyOutcome {
+        if !lock.withLock({ isOpen }) {
+            gate.wait()
+        }
+        lock.withLock { appliedStorage.append(state) }
+        return .written(attempts: 1)
+    }
+
+    @discardableResult
+    func applyIfNeeded(_ state: DockState) throws(DockError) -> DockApplyOutcome {
+        try apply(state)
+    }
+}
