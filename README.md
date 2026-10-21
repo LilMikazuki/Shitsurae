@@ -18,6 +18,9 @@ occasion at hand. Work, personal, screen sharing — each gets its own Dock.
 - **Switch layouts** from the menu bar, or bind a global hotkey to each one.
 - **Move the Dock and the layout remembers.** Change the Dock's position while
   a layout is applied and that layout keeps the new position for next time.
+- **Follow a Focus.** Bind a layout to a Focus mode and turning that Focus on
+  switches the Dock to it. When the Focus ends, the layout from before comes
+  back, and the apps Auto-Quit closed for the Focus open again.
 - **Optionally quit what you left behind.** With Auto-Quit on for a layout,
   applying it asks the applications outside it to quit — politely, so anything
   with unsaved work can still stop you.
@@ -83,11 +86,21 @@ cancels; an empty name, or one already taken, is refused with a reason.
   the keys to save it; ⌫ clears, Esc cancels. A combination another layout
   already uses names that layout instead of taking it over. Right-click the pill
   to clear the shortcut.
-- *General* holds *Launch at login*, the folder your layouts live in, and the
-  version.
+- *General* holds *Launch at login*, the folder your layouts live in, a button
+  that opens the Focus settings, and the version.
 
 A hotkey applies its layout from any application, with the settings window open
 or not.
+
+**A Focus** gets its layout in System Settings, not in Shitsurae: open
+System Settings → Focus, pick a Focus, click *Add Filter* under *Focus Filters*,
+choose Shitsurae and pick a layout. Turning that Focus on switches the Dock; ending
+it, or switching to a Focus without a Shitsurae filter, puts back the layout that
+was applied before. Switching straight from one bound Focus to another applies the
+second layout, and ending it still returns to the one from before the first. If
+you pick a layout by hand while a Focus is on, Shitsurae leaves your choice alone
+when the Focus ends. Shitsurae has to be running to notice a change; one made while
+it was closed is picked up at its next launch, without Auto-Quit.
 
 ## Building
 

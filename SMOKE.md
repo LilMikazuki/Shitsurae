@@ -95,6 +95,33 @@ Console section running alongside these.
 - [ ] Switch several times between two layouts that hold different positions. No
       `took the Dock's position` notice appears: the app's own writes are not moves.
 
+## Focus
+
+Needs a build signed with the team: `codesign -dv` on the app prints
+`TeamIdentifier=ZDYSZRY898`. Bind two Focuses in System Settings → Focus → Focus
+Filters → Add Filter → Shitsurae, each to its own layout, and keep the command
+from the Console section running with `AND category == "focus"` added.
+
+- [ ] Apply a third layout by hand. Turn the first Focus on: the Dock switches to
+      its layout. Turn it off: the third layout comes back. The log holds a
+      `Focus request from delivery` line with the layout id, `Focus session
+      started`, then `no layout` and `Focus session ended`.
+- [ ] Turn the first Focus on, switch straight to the second, turn it off. The
+      Dock goes to each Focus's layout in turn and ends on the third layout.
+- [ ] Turn a Focus on, apply another layout by hand, turn the Focus off. The Dock
+      keeps the layout you picked, and the log says `Focus session given up`.
+- [ ] Bind a layout with Auto-Quit on, with a throwaway app such as Calculator
+      open. Turn the Focus on: Calculator quits. Turn it off: Calculator opens
+      again without coming to the front, and the log says `Opened again: com.apple.calculator`.
+- [ ] Apply a layout with its hotkey and turn a bound Focus on while the Dock is still
+      restarting. Once the restart ends, the Dock switches to the Focus's layout, and the log
+      says `waits for the Dock change in flight` before the `Focus request` line is handled.
+- [ ] Quit Shitsurae while a Focus is on, turn the Focus off, launch Shitsurae.
+      The Dock returns to the layout from before the Focus, and the log line
+      reads `Focus request from launch: no layout`.
+- [ ] Quit Shitsurae and open the filter's layout picker in System Settings. System
+      Settings launches Shitsurae and the list loads.
+
 ## Launch at login
 
 - [ ] Enabling it makes the app appear in System Settings → General → Login Items.
@@ -208,8 +235,9 @@ Console section running alongside these.
       Freeze the Dock with `kill -STOP $(pgrep -x Dock)`. Open Settings, right-click a layout →
       Delete… so the question is on screen, then press the hotkey of a different layout. The apply
       gives up after about five seconds: the question stays on top and nothing appears over it.
-      Press the same hotkey again — a press during those five seconds is dropped by
-      `isChangingDock`, so wait for the first to end — and again nothing appears over the question.
+      Press the same hotkey again — a manual press during those five seconds is dropped by
+      `isChangingDock`, so wait for the first to end; a Focus change would wait instead — and
+      again nothing appears over the question.
       Press Cancel: "Your Dock was changed but not applied" appears exactly once, and the layout is
       still in the list. Thaw with `kill -CONT $(pgrep -x Dock)`; the Dock relaunches holding what
       the failed applies wrote, so apply the layout you started from.

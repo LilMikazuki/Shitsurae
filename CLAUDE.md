@@ -165,10 +165,43 @@ review lived there. Two rules, both mechanically enforced by
   `.layout(id)` or `.general`, `nil` for neither; `selectedLayout` is derived
   from it. Saving moves the page, applying moves it only when a layout page is
   already shown, because applying is reachable from a global hotkey and an
-  action outside the window must not move the window. Pinned by
+  action outside the window must not move the window. A Focus apply never
+  moves it: the user did not ask for it, and it would interrupt a rename or a
+  hotkey recording. Pinned by
   `savingWhileGeneralIsShownShowsTheNewLayout`,
-  `applyingWhileGeneralIsShownLeavesGeneralAlone` and
-  `applyingWhileALayoutIsShownShowsTheAppliedOne`.
+  `applyingWhileGeneralIsShownLeavesGeneralAlone`,
+  `applyingWhileALayoutIsShownShowsTheAppliedOne` and
+  `aFocusSwitchDoesNotMoveTheSettingsWindow`.
+- **App Intents need a team signature.** On macOS 27 `linkd` rejects an app
+  whose signature has no team (`Unable to get teamId … requiresValidatedBundle`):
+  the Focus filter is listed in System Settings but cannot be opened, and nothing
+  reaches the app. A build signed ad hoc therefore loses Focus binding silently,
+  which is why `release.yml` refuses one. Measured on 2026-10-20 with a
+  throwaway probe built like the app, signed both ways.
+- **A Focus session returns to the layout from before it, unless the user took
+  over.** The first Focus request that names a layout starts a session and keeps
+  the layout carrying the mark as its return layout; switching to another bound
+  Focus keeps it. "Nothing" — the Focus ended, or a Focus without a Shitsurae
+  filter — ends the session: the return layout is applied without Auto-Quit and
+  the apps Auto-Quit closed for the session are opened again if they are not
+  running — or, if another Focus began meanwhile, wait for that one to end. A
+  layout applied by hand ends the session without a return or a reopen, unless it
+  is the session's own layout. A request equal to the last one handled is ignored, which
+  is what keeps a manual choice from being undone at every launch and wake. The
+  memory is persisted. Pinned by `aFocusThatEndsPutsBackTheLayoutAppliedBeforeIt`,
+  `aLayoutAppliedByHandDuringAFocusStaysWhenTheFocusEnds`,
+  `applyingTheFocusLayoutAgainByHandKeepsTheReturn`,
+  `aLayoutChosenByHandSurvivesAWakeAndARelaunchWhileTheFocusStaysOn`,
+  `appsAFocusQuitOpenAgainWhenItEnds` and
+  `appsAFocusClosedAreNotOpenedUnderTheNextFocus`.
+- **A Focus request waits for a Dock change in flight; a manual apply is still
+  dropped.** The latest waiting Focus request replaces an earlier one and is
+  handled when the change finishes, against the session as it stands then. A
+  Focus change the system delivers once must not be lost, while a dropped press
+  is pressed again. Pinned by
+  `aFocusChangeThatArrivesDuringARestartIsAppliedOnceTheRestartFinishes`,
+  `ofSeveralFocusChangesDuringOneRestartOnlyTheLastTakesEffect` and
+  `aLayoutPickedByHandDuringARestartIsStillDropped`.
 - **One alert is on screen at a time, and the model decides which.** `alerts`
   is a queue, `alert` is its head, and `beginPresenting()` hands the head to
   one caller and `nil` to everyone after it until an answer arrives. An answer
