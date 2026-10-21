@@ -31,6 +31,13 @@ public enum ShitsuraeFailure: Equatable, Sendable {
     }
 }
 
+public enum LayoutApplyResult: Equatable, Sendable {
+    case applied
+    case alreadyHeld
+    case unknownLayout
+    case failed(ShitsuraeFailure)
+}
+
 public enum SettingsPage: Hashable, Sendable {
     case layout(UUID)
     case general
@@ -109,7 +116,12 @@ public final class AppModel {
     /// describing whichever finished last.
     public private(set) var isChangingDock = false
 
-    private var waitingFocus: (layoutID: UUID?, source: FocusSource)?
+    private var waiting: [WaitingRequest] = []
+
+    private enum WaitingRequest {
+        case focus(layoutID: UUID?, source: FocusSource)
+        case shortcut(layoutID: UUID, CheckedContinuation<LayoutApplyResult, Never>)
+    }
 
     private func setActiveLayout(_ id: UUID?) {
         marker.id = id
@@ -162,21 +174,41 @@ public final class AppModel {
     }
 
     public func apply(id: UUID) async {
-        await change(id, cause: .user)
+        guard !isChangingDock else {
+            log.record(.notice, .dock, "Applying \(id) dropped: another Dock change is in flight")
+            return
+        }
+        await takeTurn { await change(id, cause: .user) }
+    }
+
+    /// A request holds the Dock until it is done, the reopen at a Focus's end included: a
+    /// request let in between would have its Auto-Quit undone by that reopen.
+    @discardableResult
+    private func takeTurn<Outcome>(_ request: () async -> Outcome) async -> Outcome {
+        isChangingDock = true
+        let outcome = await request()
+        while !waiting.isEmpty {
+            switch waiting.removeFirst() {
+            case let .focus(layoutID, source):
+                await handleFocus(layoutID, source: source)
+            case let .shortcut(layoutID, continuation):
+                await continuation.resume(returning: runShortcut(layoutID))
+            }
+        }
+        isChangingDock = false
+        return outcome
     }
 
     private enum ApplyCause: Equatable {
         case user
         case focus(quitsApps: Bool)
+        case shortcut
     }
 
-    private func change(_ id: UUID, cause: ApplyCause) async {
-        guard !isChangingDock else {
-            log.record(.notice, .dock, "Applying \(id) dropped: another Dock change is in flight")
-            return
-        }
-        guard let snapshot = layouts.first(where: { $0.id == id }) else { return }
-        isChangingDock = true
+    @discardableResult
+    private func change(_ id: UUID, cause: ApplyCause) async -> LayoutApplyResult {
+        guard let snapshot = layouts.first(where: { $0.id == id }) else { return .unknownLayout }
+        let result: LayoutApplyResult
         let switcher = switcher
         // The skip is allowed only for the already-active layout: the active mark is set only
         // after a successful apply including the restart, so after a refused restart there is no
@@ -203,11 +235,11 @@ public final class AppModel {
                     rememberForReopening(asked)
                 }
             }
-            if cause == .user {
+            if cause == .user || cause == .shortcut {
                 giveUpFocusSession(forLayoutAppliedByHand: id)
-                if case .layout = page {
-                    page = .layout(id)
-                }
+            }
+            if cause == .user, case .layout = page {
+                page = .layout(id)
             }
             if var fresh = layouts.first(where: { $0.id == id }),
                fresh.dockState == snapshot.dockState
@@ -227,29 +259,54 @@ public final class AppModel {
                     "Layout \(id) changed while it was being applied; the active mark was cleared"
                 )
             }
+            result = outcome == .alreadyHeld ? .alreadyHeld : .applied
         } catch {
-            raise(.failure(dockFailed(error, during: "Applying layout \(id)")))
+            let reason = dockFailed(error, during: "Applying layout \(id)")
+            if cause != .shortcut {
+                raise(.failure(reason))
+            }
+            result = .failed(reason)
         }
-        isChangingDock = false
-        await takeWaitingFocus()
+        return result
+    }
+
+    public func applyForShortcut(id: UUID) async -> LayoutApplyResult {
+        guard !isChangingDock else {
+            log.record(
+                .notice,
+                .dock,
+                "Shortcut apply of \(id) waits for the Dock change in flight"
+            )
+            return await withCheckedContinuation { waiting.append(.shortcut(layoutID: id, $0)) }
+        }
+        return await takeTurn { await runShortcut(id) }
+    }
+
+    private func runShortcut(_ id: UUID) async -> LayoutApplyResult {
+        guard layouts.contains(where: { $0.id == id }) else {
+            log.record(.notice, .dock, "Shortcut asked for layout \(id), which no longer exists")
+            return .unknownLayout
+        }
+        return await change(id, cause: .shortcut)
     }
 
     public func focusWants(_ layoutID: UUID?, source: FocusSource) async {
         guard !isChangingDock else {
-            waitingFocus = (layoutID, source)
+            waiting.removeAll {
+                if case .focus = $0 {
+                    true
+                } else {
+                    false
+                }
+            }
+            waiting.append(.focus(layoutID: layoutID, source: source))
             log.record(
                 .notice, .focus,
                 "Focus request from \(source.rawValue) waits for the Dock change in flight"
             )
             return
         }
-        await handleFocus(layoutID, source: source)
-    }
-
-    private func takeWaitingFocus() async {
-        guard let waiting = waitingFocus else { return }
-        waitingFocus = nil
-        await handleFocus(waiting.layoutID, source: waiting.source)
+        await takeTurn { await handleFocus(layoutID, source: source) }
     }
 
     private func handleFocus(_ layoutID: UUID?, source: FocusSource) async {
@@ -301,7 +358,18 @@ public final class AppModel {
             if let back = session.returnLayoutID, layouts.contains(where: { $0.id == back }) {
                 await change(back, cause: .focus(quitsApps: false))
             }
-            await reopen(session.reopen)
+            if aBoundFocusIsNext {
+                var carried = focus.memory
+                carried.session = session
+                focus.memory = carried
+                log.record(
+                    .notice,
+                    .focus,
+                    "Focus session carried into the Focus that began meanwhile"
+                )
+            } else {
+                await reopen(session.reopen)
+            }
         case (.nothing, nil):
             focus.memory = memory
         }
@@ -316,20 +384,14 @@ public final class AppModel {
         focus.memory = memory
     }
 
+    private var aBoundFocusIsNext: Bool {
+        guard case let .focus(id?, _) = waiting.first else { return false }
+        return layouts.contains { $0.id == id }
+    }
+
     private func reopen(_ apps: [ReopenableApp]) async {
         var opened: [String] = []
-        for (index, app) in apps.enumerated() {
-            if focus.memory.session != nil {
-                let rest = Array(apps[index...])
-                let waiting = rest.map(\.bundleId).joined(separator: ", ")
-                rememberForReopening(rest)
-                log.record(
-                    .notice, .focus,
-                    "Waiting for the Focus that began meanwhile to end: \(waiting)"
-                )
-                break
-            }
-            guard !quitter.runningBundleIds().contains(app.bundleId) else { continue }
+        for app in apps where !quitter.runningBundleIds().contains(app.bundleId) {
             do {
                 try await quitter.open(app)
                 opened.append(app.bundleId)
