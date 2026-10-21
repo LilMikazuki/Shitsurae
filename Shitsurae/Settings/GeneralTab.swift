@@ -40,6 +40,22 @@ struct GeneralTab: View {
             }
 
             Section {
+                LabeledContent {
+                    Button("Open Focus Settings…") {
+                        NSWorkspace.shared.open(Self.focusSettings)
+                    }
+                    .controlSize(.small)
+                } label: {
+                    Text("Focus")
+                    Text("""
+                    Bind a layout to a Focus in System Settings\u{00A0}→ Focus\u{00A0}→ Focus Filters. \
+                    Shitsurae switches the Dock when that Focus turns on and puts the earlier \
+                    layout back when it ends.
+                    """)
+                }
+            }
+
+            Section {
                 about
             }
         }
@@ -50,6 +66,10 @@ struct GeneralTab: View {
         // Dock strip on the layout page.
         .padding(.top, 46)
     }
+
+    private static let focusSettings = URL(
+        string: "x-apple.systempreferences:com.apple.Focus-Settings.extension"
+    )!
 
     private var about: some View {
         HStack(spacing: 14) {
