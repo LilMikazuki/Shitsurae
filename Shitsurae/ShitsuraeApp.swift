@@ -1,3 +1,4 @@
+import AppIntents
 import ShitsuraeCore
 import ShitsuraeKit
 import SwiftUI
@@ -26,6 +27,7 @@ struct ShitsuraeApp: App {
     @State private var model: AppModel
     @State private var alertPresenter: AlertPresenter
     @State private var positionObserver: DockPositionObserver?
+    @State private var wakeObserver: WakeObserver
 
     init() {
         LayoutStore.migrateLegacyDirectory()
@@ -34,9 +36,11 @@ struct ShitsuraeApp: App {
         let engine = DockEngine.live()
         let switcher = SwitchService(engine: engine)
         let model = AppModel(store: store, switcher: switcher)
+        AppDependencyManager.shared.add(dependency: model)
         model.reload()
         model.seedInitialLayoutIfNeeded()
         model.adoptDockPosition()
+        Task { await FocusCheck.run(model, source: .launch) }
         model.shortcuts.onTrigger { [weak model] id in
             Task { await model?.apply(id: id) }
         }
@@ -49,6 +53,7 @@ struct ShitsuraeApp: App {
         _model = State(initialValue: model)
         _alertPresenter = State(initialValue: AlertPresenter(model: model))
         _positionObserver = State(initialValue: positionObserver)
+        _wakeObserver = State(initialValue: WakeObserver(model: model))
     }
 
     var body: some Scene {
