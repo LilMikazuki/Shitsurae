@@ -122,6 +122,19 @@ from the Console section running with `AND category == "focus"` added.
 - [ ] Quit Shitsurae and open the filter's layout picker in System Settings. System
       Settings launches Shitsurae and the list loads.
 
+## Shortcuts
+
+Needs a build signed with the team. Keep the Console command running with
+`AND category == "dock"` added.
+
+- [ ] In Shortcuts, make a shortcut with Shitsurae → *Apply Dock Layout* and pick a
+      layout. Running it switches the Dock, and the menu checkmark moves to it.
+- [ ] Delete the layout the shortcut uses and run it. Shortcuts asks to pick a layout
+      from the ones left, and Shitsurae applies nothing and shows no alert.
+- [ ] Quit Shitsurae and run the shortcut. Shitsurae starts and applies the layout.
+- [ ] In Spotlight, type "Apply" and the name of a layout. The Shitsurae suggestion
+      applies it.
+
 ## Launch at login
 
 - [ ] Enabling it makes the app appear in System Settings → General → Login Items.

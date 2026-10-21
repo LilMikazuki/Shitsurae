@@ -184,7 +184,8 @@ review lived there. Two rules, both mechanically enforced by
   Focus keeps it. "Nothing" — the Focus ended, or a Focus without a Shitsurae
   filter — ends the session: the return layout is applied without Auto-Quit and
   the apps Auto-Quit closed for the session are opened again if they are not
-  running — or, if another Focus began meanwhile, wait for that one to end. A
+  running — unless a bound Focus is already waiting next, which carries the
+  session on. A
   layout applied by hand ends the session without a return or a reopen, unless it
   is the session's own layout. A request equal to the last one handled is ignored, which
   is what keeps a manual choice from being undone at every launch and wake. The
@@ -195,13 +196,26 @@ review lived there. Two rules, both mechanically enforced by
   `appsAFocusQuitOpenAgainWhenItEnds` and
   `appsAFocusClosedAreNotOpenedUnderTheNextFocus`.
 - **A Focus request waits for a Dock change in flight; a manual apply is still
-  dropped.** The latest waiting Focus request replaces an earlier one and is
-  handled when the change finishes, against the session as it stands then. A
+  dropped.** A change in flight is a whole request, the reopen at a Focus's end
+  included, so nothing runs between a return and its reopen. The latest waiting
+  Focus request replaces an earlier one, takes the place in the queue of the
+  latest arrival, and is handled against the session as it stands then. A
   Focus change the system delivers once must not be lost, while a dropped press
   is pressed again. Pinned by
   `aFocusChangeThatArrivesDuringARestartIsAppliedOnceTheRestartFinishes`,
   `ofSeveralFocusChangesDuringOneRestartOnlyTheLastTakesEffect` and
   `aLayoutPickedByHandDuringARestartIsStillDropped`.
+- **A shortcut apply waits its turn and never raises an alert.** `applyForShortcut`
+  joins the same queue a Focus request waits in, in arrival order, while a manual
+  apply during a change is still dropped. It counts as a change by hand, so it ends
+  a Focus session, and it never moves the settings page. Its failure goes back to
+  Shortcuts as the existing reason's title and message, not to the alerts queue.
+  Pinned by `aShortcutApplyDuringADockChangeWaitsAndThenApplies`,
+  `aShortcutAndAFocusRequestThatWaitRunInTheOrderTheyArrived`,
+  `aFocusThatTurnsOnBehindAWaitingShortcutIsNotUndoneByIt`,
+  `aShortcutThatArrivesAsAFocusEndsIsNotUndoneByTheAppsTheFocusReopens`,
+  `aFailedShortcutApplyRaisesNoAlert`, `aShortcutApplyEndsAFocusSession` and
+  `aShortcutApplyDoesNotMoveTheSettingsWindow`.
 - **One alert is on screen at a time, and the model decides which.** `alerts`
   is a queue, `alert` is its head, and `beginPresenting()` hands the head to
   one caller and `nil` to everyone after it until an answer arrives. An answer

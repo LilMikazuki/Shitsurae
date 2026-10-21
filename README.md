@@ -21,6 +21,8 @@ occasion at hand. Work, personal, screen sharing — each gets its own Dock.
 - **Follow a Focus.** Bind a layout to a Focus mode and turning that Focus on
   switches the Dock to it. When the Focus ends, the layout from before comes
   back, and the apps Auto-Quit closed for the Focus open again.
+- **Switch from Shortcuts.** The *Apply Dock Layout* action works in shortcuts and
+  automations, and from Siri and Spotlight ("Apply Work in Shitsurae").
 - **Optionally quit what you left behind.** With Auto-Quit on for a layout,
   applying it asks the applications outside it to quit — politely, so anything
   with unsaved work can still stop you.
@@ -91,6 +93,12 @@ cancels; an empty name, or one already taken, is refused with a reason.
 
 A hotkey applies its layout from any application, with the settings window open
 or not.
+
+**Shortcuts** lists *Apply Dock Layout* under Shitsurae. It applies a layout as the
+menu does, Auto-Quit included, and works while Shitsurae is closed: macOS starts it.
+If the Dock is restarting for another switch, the action waits for it rather than
+being dropped, so an automation that fires at a busy moment still lands. A failure
+shows in Shortcuts, not as a Shitsurae alert.
 
 **A Focus** gets its layout in System Settings, not in Shitsurae: open
 System Settings → Focus, pick a Focus, click *Add Filter* under *Focus Filters*,
