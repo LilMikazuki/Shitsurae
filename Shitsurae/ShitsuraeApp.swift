@@ -28,6 +28,7 @@ struct ShitsuraeApp: App {
     @State private var alertPresenter: AlertPresenter
     @State private var positionObserver: DockPositionObserver?
     @State private var wakeObserver: WakeObserver
+    @State private var phraseRefresher: ShortcutPhraseRefresher
 
     init() {
         LayoutStore.migrateLegacyDirectory()
@@ -54,6 +55,7 @@ struct ShitsuraeApp: App {
         _alertPresenter = State(initialValue: AlertPresenter(model: model))
         _positionObserver = State(initialValue: positionObserver)
         _wakeObserver = State(initialValue: WakeObserver(model: model))
+        _phraseRefresher = State(initialValue: ShortcutPhraseRefresher(model: model))
     }
 
     var body: some Scene {
