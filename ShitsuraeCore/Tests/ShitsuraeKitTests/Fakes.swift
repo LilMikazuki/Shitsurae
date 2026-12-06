@@ -130,28 +130,59 @@ final class FakeAppQuitter: AppQuitting, @unchecked Sendable {
     private let lock = NSLock()
     private var running: Set<String>
     private var quittedStorage: Set<String> = []
+    private var openedStorage: Set<String> = []
+    private var refusingStorage: Set<String> = []
+    private var failToOpenStorage: Set<String> = []
 
     var quitted: Set<String> {
-        lock.lock()
-        defer { lock.unlock() }
-        return quittedStorage
+        lock.withLock { quittedStorage }
+    }
+
+    var opened: Set<String> {
+        lock.withLock { openedStorage }
+    }
+
+    var refusing: Set<String> {
+        get { lock.withLock { refusingStorage } }
+        set { lock.withLock { refusingStorage = newValue } }
+    }
+
+    var failToOpen: Set<String> {
+        get { lock.withLock { failToOpenStorage } }
+        set { lock.withLock { failToOpenStorage = newValue } }
     }
 
     init(running: Set<String> = []) {
         self.running = running
     }
 
-    func runningBundleIds() -> Set<String> {
-        lock.lock()
-        defer { lock.unlock() }
-        return running
+    func launch(_ bundleId: String) {
+        lock.withLock { _ = running.insert(bundleId) }
     }
 
-    func quit(bundleIds: Set<String>) {
-        lock.lock()
-        defer { lock.unlock() }
-        quittedStorage.formUnion(bundleIds)
-        running.subtract(bundleIds)
+    func runningBundleIds() -> Set<String> {
+        lock.withLock { running }
+    }
+
+    @discardableResult
+    func quit(bundleIds: Set<String>) -> [ReopenableApp] {
+        lock.withLock {
+            quittedStorage.formUnion(bundleIds)
+            running.subtract(bundleIds.subtracting(refusingStorage))
+        }
+        return bundleIds.sorted().map {
+            ReopenableApp(bundleId: $0, url: URL(fileURLWithPath: "/Applications/\($0).app"))
+        }
+    }
+
+    func open(_ app: ReopenableApp) async throws {
+        try lock.withLock {
+            if failToOpenStorage.contains(app.bundleId) {
+                throw CocoaError(.fileNoSuchFile)
+            }
+            openedStorage.insert(app.bundleId)
+            running.insert(app.bundleId)
+        }
     }
 }
 
@@ -232,5 +263,52 @@ final class RecordingEventLog: EventLog, @unchecked Sendable {
         lock.withLock {
             entries.filter { $0.level == level && $0.category == category }.map(\.message)
         }
+    }
+}
+
+final class GatedDockEngine: DockApplying, @unchecked Sendable {
+    private let lock = NSLock()
+    private let gate = DispatchSemaphore(value: 0)
+    private var isOpen: Bool
+    private var appliedStorage: [DockState] = []
+
+    init(open: Bool = false) {
+        isOpen = open
+    }
+
+    var applied: [DockState] {
+        lock.withLock { appliedStorage }
+    }
+
+    func open() {
+        let wasOpen = lock.withLock {
+            defer { isOpen = true }
+            return isOpen
+        }
+        if !wasOpen {
+            gate.signal()
+        }
+    }
+
+    func close() {
+        lock.withLock { isOpen = false }
+    }
+
+    func read() throws(DockError) -> DockState {
+        DockState(apps: [], settings: DockSettings())
+    }
+
+    @discardableResult
+    func apply(_ state: DockState) throws(DockError) -> DockApplyOutcome {
+        if !lock.withLock({ isOpen }) {
+            gate.wait()
+        }
+        lock.withLock { appliedStorage.append(state) }
+        return .written(attempts: 1)
+    }
+
+    @discardableResult
+    func applyIfNeeded(_ state: DockState) throws(DockError) -> DockApplyOutcome {
+        try apply(state)
     }
 }

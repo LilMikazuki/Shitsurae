@@ -2,31 +2,48 @@ name: Release
 
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
-  release:
-    runs-on: macos-26
-    timeout-minutes: 30
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      unreleased: ${{ steps.check.outputs.unreleased }}
 
     steps:
       - uses: actions/checkout@v7
 
-      - name: Check the tag against Info.plist
+      - name: Find whether the version in Info.plist is released
+        id: check
         run: |
-          tag="${GITHUB_REF_NAME#v}"
-          version="$(plutil -extract CFBundleShortVersionString raw Shitsurae/Info.plist)"
-          if [ "$tag" != "$version" ]; then
-            echo "Tag v$tag does not match CFBundleShortVersionString $version in Shitsurae/Info.plist" >&2
-            exit 1
+          version="$(python3 -c 'import plistlib; print(plistlib.load(open("Shitsurae/Info.plist", "rb"))["CFBundleShortVersionString"])')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
+            echo "v$version is already released; nothing to do"
+            echo "unreleased=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "unreleased=true" >> "$GITHUB_OUTPUT"
           fi
+
+  release:
+    needs: version
+    if: needs.version.outputs.unreleased == 'true'
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+
+    steps:
+      - uses: actions/checkout@v7
 
       - name: Install SwiftFormat and XcodeGen
         run: brew install swiftformat xcodegen
@@ -48,6 +65,28 @@ jobs:
       - name: Generate the project
         run: xcodegen generate
 
+      - name: Import the signing certificate
+        env:
+          P12: ${{ secrets.APPLE_DEVELOPMENT_P12 }}
+          P12_PASSWORD: ${{ secrets.APPLE_DEVELOPMENT_P12_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(uuidgen)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          curl -fsSL -o "$RUNNER_TEMP/AppleWWDRCAG3.cer" \
+            https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer
+          security import "$RUNNER_TEMP/AppleWWDRCAG3.cer" -k "$keychain"
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security import "$RUNNER_TEMP/signing.p12" -k "$keychain" \
+            -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/signing.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s \
+            -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" \
+            $(security list-keychains -d user | tr -d '"')
+
       - name: Build the app
         run: |
           xcodebuild -project Shitsurae.xcodeproj \
@@ -57,20 +96,29 @@ jobs:
             build
 
       - name: Verify the signature
-        run: codesign --verify --deep --strict --verbose=2 build/Build/Products/Release/Shitsurae.app
+        run: |
+          app=build/Build/Products/Release/Shitsurae.app
+          codesign --verify --deep --strict --verbose=2 "$app"
+          if ! codesign -dv "$app" 2>&1 | grep -q '^TeamIdentifier=ZDYSZRY898$'; then
+            echo "The release is not signed with team ZDYSZRY898; Focus binding would not work" >&2
+            exit 1
+          fi
 
       - name: Package
         run: |
           ditto -c -k --sequesterRsrc --keepParent \
             build/Build/Products/Release/Shitsurae.app \
-            "Shitsurae-${GITHUB_REF_NAME#v}.zip"
+            "Shitsurae-$VERSION.zip"
 
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          gh release create "$GITHUB_REF_NAME" "Shitsurae-$version.zip" \
-            --verify-tag \
-            --title "Shitsurae $version" \
+          gh release create "v$VERSION" "Shitsurae-$VERSION.zip" \
+            --target "$GITHUB_SHA" \
+            --title "Shitsurae $VERSION" \
             --generate-notes
+
+      - name: Remove the signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true

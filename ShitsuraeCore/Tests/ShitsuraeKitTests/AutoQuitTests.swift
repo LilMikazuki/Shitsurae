@@ -185,3 +185,31 @@ private func makeModel(
 
     #expect(quitter.quitted.isEmpty, "an empty Dock must not read as \"quit everything\"")
 }
+
+@Test func openingAnAppThatIsGoneThrows() async {
+    let gone = ReopenableApp(
+        bundleId: "gone.app",
+        url: FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(UUID().uuidString).app")
+    )
+
+    await #expect(throws: (any Error).self) {
+        try await WorkspaceAppQuitter().open(gone)
+    }
+}
+
+@Test func anAppMovedSinceItWasQuitIsFoundByItsBundleId() {
+    let moved = URL(fileURLWithPath: "/Applications/Utilities/Moved.app")
+    let app = ReopenableApp(
+        bundleId: "moved.app",
+        url: URL(fileURLWithPath: "/Applications/Moved.app")
+    )
+
+    let found = WorkspaceAppQuitter.location(
+        of: app,
+        exists: { _ in false },
+        locate: { $0 == "moved.app" ? moved : nil }
+    )
+
+    #expect(found == moved)
+}

@@ -31,6 +31,13 @@ public enum ShitsuraeFailure: Equatable, Sendable {
     }
 }
 
+public enum LayoutApplyResult: Equatable, Sendable {
+    case applied
+    case alreadyHeld
+    case unknownLayout
+    case failed(ShitsuraeFailure)
+}
+
 public enum SettingsPage: Hashable, Sendable {
     case layout(UUID)
     case general
@@ -67,6 +74,7 @@ public final class AppModel {
     }
 
     private let quitter: any AppQuitting
+    private let focus: FocusMemoryStore
     private let log: any EventLog
     private let store: LayoutStore
     private let switcher: SwitchService
@@ -79,6 +87,7 @@ public final class AppModel {
         marker: ActiveLayoutMarker = ActiveLayoutMarker(),
         shortcuts: ShortcutRecorder = ShortcutRecorder(),
         quitter: any AppQuitting = WorkspaceAppQuitter(),
+        focus: FocusMemoryStore = FocusMemoryStore(),
         log: any EventLog = SystemEventLog()
     ) {
         self.store = store
@@ -86,6 +95,7 @@ public final class AppModel {
         self.marker = marker
         self.shortcuts = shortcuts
         self.quitter = quitter
+        self.focus = focus
         self.log = log
         activeLayoutID = marker.id
     }
@@ -105,6 +115,13 @@ public final class AppModel {
     /// flight would interleave preference writes and leave the active mark
     /// describing whichever finished last.
     public private(set) var isChangingDock = false
+
+    private var waiting: [WaitingRequest] = []
+
+    private enum WaitingRequest {
+        case focus(layoutID: UUID?, source: FocusSource)
+        case shortcut(layoutID: UUID, CheckedContinuation<LayoutApplyResult, Never>)
+    }
 
     private func setActiveLayout(_ id: UUID?) {
         marker.id = id
@@ -161,9 +178,37 @@ public final class AppModel {
             log.record(.notice, .dock, "Applying \(id) dropped: another Dock change is in flight")
             return
         }
-        guard let snapshot = layouts.first(where: { $0.id == id }) else { return }
+        await takeTurn { await change(id, cause: .user) }
+    }
+
+    /// A request holds the Dock until it is done, the reopen at a Focus's end included: a
+    /// request let in between would have its Auto-Quit undone by that reopen.
+    @discardableResult
+    private func takeTurn<Outcome>(_ request: () async -> Outcome) async -> Outcome {
         isChangingDock = true
-        defer { isChangingDock = false }
+        let outcome = await request()
+        while !waiting.isEmpty {
+            switch waiting.removeFirst() {
+            case let .focus(layoutID, source):
+                await handleFocus(layoutID, source: source)
+            case let .shortcut(layoutID, continuation):
+                await continuation.resume(returning: runShortcut(layoutID))
+            }
+        }
+        isChangingDock = false
+        return outcome
+    }
+
+    private enum ApplyCause: Equatable {
+        case user
+        case focus(quitsApps: Bool)
+        case shortcut
+    }
+
+    @discardableResult
+    private func change(_ id: UUID, cause: ApplyCause) async -> LayoutApplyResult {
+        guard let snapshot = layouts.first(where: { $0.id == id }) else { return .unknownLayout }
+        let result: LayoutApplyResult
         let switcher = switcher
         // The skip is allowed only for the already-active layout: the active mark is set only
         // after a successful apply including the restart, so after a refused restart there is no
@@ -184,10 +229,16 @@ public final class AppModel {
                 \(Self.described(outcome))
                 """
             )
-            if snapshot.quitsOtherApps {
-                quitOthers(for: snapshot)
+            if snapshot.quitsOtherApps, cause != .focus(quitsApps: false) {
+                let asked = quitOthers(for: snapshot)
+                if cause == .focus(quitsApps: true) {
+                    rememberForReopening(asked)
+                }
             }
-            if case .layout = page {
+            if cause == .user || cause == .shortcut {
+                giveUpFocusSession(forLayoutAppliedByHand: id)
+            }
+            if cause == .user, case .layout = page {
                 page = .layout(id)
             }
             if var fresh = layouts.first(where: { $0.id == id }),
@@ -208,8 +259,166 @@ public final class AppModel {
                     "Layout \(id) changed while it was being applied; the active mark was cleared"
                 )
             }
+            result = outcome == .alreadyHeld ? .alreadyHeld : .applied
         } catch {
-            raise(.failure(dockFailed(error, during: "Applying layout \(id)")))
+            let reason = dockFailed(error, during: "Applying layout \(id)")
+            if cause != .shortcut {
+                raise(.failure(reason))
+            }
+            result = .failed(reason)
+        }
+        return result
+    }
+
+    public func applyForShortcut(id: UUID) async -> LayoutApplyResult {
+        guard !isChangingDock else {
+            log.record(
+                .notice,
+                .dock,
+                "Shortcut apply of \(id) waits for the Dock change in flight"
+            )
+            return await withCheckedContinuation { waiting.append(.shortcut(layoutID: id, $0)) }
+        }
+        return await takeTurn { await runShortcut(id) }
+    }
+
+    private func runShortcut(_ id: UUID) async -> LayoutApplyResult {
+        guard layouts.contains(where: { $0.id == id }) else {
+            log.record(.notice, .dock, "Shortcut asked for layout \(id), which no longer exists")
+            return .unknownLayout
+        }
+        return await change(id, cause: .shortcut)
+    }
+
+    public func focusWants(_ layoutID: UUID?, source: FocusSource) async {
+        guard !isChangingDock else {
+            waiting.removeAll {
+                if case .focus = $0 {
+                    true
+                } else {
+                    false
+                }
+            }
+            waiting.append(.focus(layoutID: layoutID, source: source))
+            log.record(
+                .notice, .focus,
+                "Focus request from \(source.rawValue) waits for the Dock change in flight"
+            )
+            return
+        }
+        await takeTurn { await handleFocus(layoutID, source: source) }
+    }
+
+    private func handleFocus(_ layoutID: UUID?, source: FocusSource) async {
+        guard !storeUnavailable else {
+            log.record(
+                .notice, .focus,
+                "Focus request from \(source.rawValue) set aside: the layouts folder cannot be read"
+            )
+            return
+        }
+        let missing = layoutID.flatMap { id in layouts.contains { $0.id == id } ? nil : id }
+        let wish: FocusWish = layoutID.map { missing == nil ? .layout($0) : .nothing } ?? .nothing
+        var memory = focus.memory
+        // A Focus that stays on is read again at every launch and wake. Acting on it again
+        // would undo a layout the user picked by hand meanwhile, and retry a failure.
+        guard wish != memory.lastHandled else {
+            log.record(.debug, .focus, "Focus request from \(source.rawValue) already handled")
+            return
+        }
+        memory.lastHandled = wish
+        if let missing {
+            log.record(.notice, .focus, "Focus asked for layout \(missing), which no longer exists")
+        }
+        log.record(
+            .notice,
+            .focus,
+            "Focus request from \(source.rawValue): \(Self.described(wish))"
+        )
+
+        switch (wish, memory.session) {
+        case let (.layout(id), nil):
+            memory.session = FocusSession(returnLayoutID: activeLayoutID, layoutID: id, reopen: [])
+            focus.memory = memory
+            log.record(
+                .notice, .focus,
+                "Focus session started, returning to \(activeLayoutID?.uuidString ?? "none") after it"
+            )
+            await change(id, cause: .focus(quitsApps: source != .launch))
+        case let (.layout(id), session?):
+            var session = session
+            session.layoutID = id
+            memory.session = session
+            focus.memory = memory
+            await change(id, cause: .focus(quitsApps: source != .launch))
+        case let (.nothing, session?):
+            memory.session = nil
+            focus.memory = memory
+            log.record(.notice, .focus, "Focus session ended")
+            if let back = session.returnLayoutID, layouts.contains(where: { $0.id == back }) {
+                await change(back, cause: .focus(quitsApps: false))
+            }
+            if aBoundFocusIsNext {
+                var carried = focus.memory
+                carried.session = session
+                focus.memory = carried
+                log.record(
+                    .notice,
+                    .focus,
+                    "Focus session carried into the Focus that began meanwhile"
+                )
+            } else {
+                await reopen(session.reopen)
+            }
+        case (.nothing, nil):
+            focus.memory = memory
+        }
+    }
+
+    private func rememberForReopening(_ apps: [ReopenableApp]) {
+        var memory = focus.memory
+        guard var session = memory.session, !apps.isEmpty else { return }
+        let listed = Set(session.reopen.map(\.bundleId))
+        session.reopen += apps.filter { !listed.contains($0.bundleId) }
+        memory.session = session
+        focus.memory = memory
+    }
+
+    private var aBoundFocusIsNext: Bool {
+        guard case let .focus(id?, _) = waiting.first else { return false }
+        return layouts.contains { $0.id == id }
+    }
+
+    private func reopen(_ apps: [ReopenableApp]) async {
+        var opened: [String] = []
+        for app in apps where !quitter.runningBundleIds().contains(app.bundleId) {
+            do {
+                try await quitter.open(app)
+                opened.append(app.bundleId)
+            } catch {
+                log.record(.error, .focus, "Opening \(app.bundleId) again failed: \(error)")
+            }
+        }
+        if !opened.isEmpty {
+            log.record(
+                .notice, .focus,
+                "Opened again: \(opened.joined(separator: ", "))"
+            )
+        }
+    }
+
+    private func giveUpFocusSession(forLayoutAppliedByHand id: UUID) {
+        var memory = focus.memory
+        guard let session = memory.session, session.layoutID != id else { return }
+        memory.session = nil
+        focus.memory = memory
+        log.record(.notice, .focus, "Focus session given up: layout \(id) was applied by hand")
+    }
+
+    private static func described(_ wish: FocusWish) -> String {
+        switch wish {
+        case let .layout(id): "layout \(id)"
+        case .nothing: "no layout"
         }
     }
 
@@ -227,19 +436,21 @@ public final class AppModel {
         }
     }
 
-    private func quitOthers(for layout: DockLayout) {
+    @discardableResult
+    private func quitOthers(for layout: DockLayout) -> [ReopenableApp] {
         // A layout whose applications are all gone writes an empty Dock, and
         // "everything outside an empty layout" is every app the user has open.
-        guard !layout.dockState(skippingMissing: .default).apps.isEmpty else { return }
+        guard !layout.dockState(skippingMissing: .default).apps.isEmpty else { return [] }
         let kept = Set(layout.apps.map(\.bundleId))
         let quitting = quitter.runningBundleIds().subtracting(kept)
-        quitter.quit(bundleIds: quitting)
+        let asked = quitter.quit(bundleIds: quitting)
         if !quitting.isEmpty {
             log.record(
                 .notice, .autoQuit,
                 "Asked \(quitting.count) apps to quit: \(quitting.sorted().joined(separator: ", "))"
             )
         }
+        return asked
     }
 
     public func saveCurrentDock(named name: String) throws {

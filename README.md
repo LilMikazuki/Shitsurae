@@ -18,6 +18,11 @@ occasion at hand. Work, personal, screen sharing — each gets its own Dock.
 - **Switch layouts** from the menu bar, or bind a global hotkey to each one.
 - **Move the Dock and the layout remembers.** Change the Dock's position while
   a layout is applied and that layout keeps the new position for next time.
+- **Follow a Focus.** Bind a layout to a Focus mode and turning that Focus on
+  switches the Dock to it. When the Focus ends, the layout from before comes
+  back, and the apps Auto-Quit closed for the Focus open again.
+- **Switch from Shortcuts.** The *Apply Dock Layout* action works in shortcuts and
+  automations, and from Siri and Spotlight ("Apply Work in Shitsurae").
 - **Optionally quit what you left behind.** With Auto-Quit on for a layout,
   applying it asks the applications outside it to quit — politely, so anything
   with unsaved work can still stop you.
@@ -41,10 +46,11 @@ Each release on the [Releases](https://github.com/LilMikazuki/Shitsurae/releases
 page is a zip archive holding `Shitsurae.app`. Unzip it and move the app to
 `Applications`.
 
-The app is signed ad hoc and not notarized, so Gatekeeper stops the first launch:
-macOS says it cannot verify the app and offers to move it to the Bin. Close that
-dialog, open System Settings → Privacy & Security, scroll to the line about
-Shitsurae and click **Open Anyway**. Or clear the quarantine flag once:
+The app is signed with a development certificate and not notarized, so Gatekeeper
+stops the first launch: macOS says it cannot verify the app and offers to move it
+to the Bin. Close that dialog, open System Settings → Privacy & Security, scroll to
+the line about Shitsurae and click **Open Anyway**. Or clear the quarantine flag
+once:
 
 ```bash
 xattr -d com.apple.quarantine /Applications/Shitsurae.app
@@ -82,11 +88,27 @@ cancels; an empty name, or one already taken, is refused with a reason.
   the keys to save it; ⌫ clears, Esc cancels. A combination another layout
   already uses names that layout instead of taking it over. Right-click the pill
   to clear the shortcut.
-- *General* holds *Launch at login*, the folder your layouts live in, and the
-  version.
+- *General* holds *Launch at login*, the folder your layouts live in, a button
+  that opens the Focus settings, and the version.
 
 A hotkey applies its layout from any application, with the settings window open
 or not.
+
+**Shortcuts** lists *Apply Dock Layout* under Shitsurae. It applies a layout as the
+menu does, Auto-Quit included, and works while Shitsurae is closed: macOS starts it.
+If the Dock is restarting for another switch, the action waits for it rather than
+being dropped, so an automation that fires at a busy moment still lands. A failure
+shows in Shortcuts, not as a Shitsurae alert.
+
+**A Focus** gets its layout in System Settings, not in Shitsurae: open
+System Settings → Focus, pick a Focus, click *Add Filter* under *Focus Filters*,
+choose Shitsurae and pick a layout. Turning that Focus on switches the Dock; ending
+it, or switching to a Focus without a Shitsurae filter, puts back the layout that
+was applied before. Switching straight from one bound Focus to another applies the
+second layout, and ending it still returns to the one from before the first. If
+you pick a layout by hand while a Focus is on, Shitsurae leaves your choice alone
+when the Focus ends. Shitsurae has to be running to notice a change; one made while
+it was closed is picked up at its next launch, without Auto-Quit.
 
 ## Building
 
@@ -95,6 +117,11 @@ brew install xcodegen swiftformat
 xcodegen generate
 xcodebuild -project Shitsurae.xcodeproj -scheme Shitsurae -configuration Debug build
 ```
+
+The project signs with the maintainer's development team. Without that certificate,
+add `CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=` to the `xcodebuild` line. Such a build
+works, except that a layout cannot be bound to a Focus: macOS refuses Focus filters
+from an app signed without a team.
 
 The logic lives in a Swift package that builds and tests on its own:
 
@@ -199,17 +226,22 @@ swift test --package-path ShitsuraeCore
 
 ## Releasing
 
-A release is a tag. Set `CFBundleShortVersionString` in `Shitsurae/Info.plist`
-to the new version, commit, then tag that commit `v<version>` and push the tag:
+A release is a merge into `main` that changes the version. In the pull request,
+set `CFBundleShortVersionString` in `Shitsurae/Info.plist` to the new version and
+raise `CFBundleVersion`.
 
-```bash
-git tag v1.1 && git push origin v1.1
-```
+On every push to `main` the [release workflow](.github/workflows/release.yml)
+looks for a tag `v<version>`. If there is none, it runs the same checks as CI,
+builds the app in Release, tags the merge commit and publishes the zip on the
+Releases page, where GitHub shows its SHA-256. A merge that leaves the version
+alone releases nothing. If a release run fails, fix the cause and run the workflow
+again from the Actions tab.
 
-The [release workflow](.github/workflows/release.yml) refuses a tag that does
-not match the version in `Info.plist`, runs the same checks as CI, builds the
-app in Release, and publishes the zip on the Releases page, where GitHub
-shows its SHA-256.
+It signs the build with the certificate kept in two repository secrets:
+`APPLE_DEVELOPMENT_P12`, the certificate and its key as a base64 `.p12`, and
+`APPLE_DEVELOPMENT_P12_PASSWORD`. It refuses to publish a build without the team in
+its signature. The certificate expires on 2027-10-20; renew it and update the
+secrets before then.
 
 ## License
 

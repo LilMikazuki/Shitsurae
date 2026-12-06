@@ -3,7 +3,8 @@ import Foundation
 
 public protocol AppQuitting: Sendable {
     func runningBundleIds() -> Set<String>
-    func quit(bundleIds: Set<String>)
+    @discardableResult func quit(bundleIds: Set<String>) -> [ReopenableApp]
+    func open(_ app: ReopenableApp) async throws
 }
 
 public struct WorkspaceAppQuitter: AppQuitting {
@@ -13,11 +14,43 @@ public struct WorkspaceAppQuitter: AppQuitting {
         Set(quittable().compactMap(\.bundleIdentifier))
     }
 
-    public func quit(bundleIds: Set<String>) {
+    @discardableResult
+    public func quit(bundleIds: Set<String>) -> [ReopenableApp] {
+        var asked: [ReopenableApp] = []
         for app in quittable() {
             guard let id = app.bundleIdentifier, bundleIds.contains(id) else { continue }
             app.terminate()
+            if let url = app.bundleURL {
+                asked.append(ReopenableApp(bundleId: id, url: url))
+            }
         }
+        return asked
+    }
+
+    public func open(_ app: ReopenableApp) async throws {
+        guard let url = Self.location(of: app) else {
+            throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: app.url.path])
+        }
+        let options = NSWorkspace.OpenConfiguration()
+        options.activates = false
+        let _: Void = try await withCheckedThrowingContinuation { continuation in
+            NSWorkspace.shared.openApplication(at: url, configuration: options) { _, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume()
+                }
+            }
+        }
+    }
+
+    static func location(
+        of app: ReopenableApp,
+        exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+        locate: (String)
+            -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+    ) -> URL? {
+        exists(app.url.path) ? app.url : locate(app.bundleId)
     }
 
     /// Finder has no quit item of its own, and the agents behind the menu bar
