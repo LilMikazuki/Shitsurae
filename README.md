@@ -226,17 +226,16 @@ swift test --package-path ShitsuraeCore
 
 ## Releasing
 
-A release is a tag. Set `CFBundleShortVersionString` in `Shitsurae/Info.plist`
-to the new version, commit, then tag that commit `v<version>` and push the tag:
+A release is a merge into `main` that changes the version. In the pull request,
+set `CFBundleShortVersionString` in `Shitsurae/Info.plist` to the new version and
+raise `CFBundleVersion`.
 
-```bash
-git tag v1.1 && git push origin v1.1
-```
-
-The [release workflow](.github/workflows/release.yml) refuses a tag that does
-not match the version in `Info.plist`, runs the same checks as CI, builds the
-app in Release, and publishes the zip on the Releases page, where GitHub
-shows its SHA-256.
+On every push to `main` the [release workflow](.github/workflows/release.yml)
+looks for a tag `v<version>`. If there is none, it runs the same checks as CI,
+builds the app in Release, tags the merge commit and publishes the zip on the
+Releases page, where GitHub shows its SHA-256. A merge that leaves the version
+alone releases nothing. If a release run fails, fix the cause and run the workflow
+again from the Actions tab.
 
 It signs the build with the certificate kept in two repository secrets:
 `APPLE_DEVELOPMENT_P12`, the certificate and its key as a base64 `.p12`, and

@@ -2,31 +2,48 @@ name: Release
 
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
-  release:
-    runs-on: macos-26
-    timeout-minutes: 30
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      unreleased: ${{ steps.check.outputs.unreleased }}
 
     steps:
       - uses: actions/checkout@v7
 
-      - name: Check the tag against Info.plist
+      - name: Find whether the version in Info.plist is released
+        id: check
         run: |
-          tag="${GITHUB_REF_NAME#v}"
-          version="$(plutil -extract CFBundleShortVersionString raw Shitsurae/Info.plist)"
-          if [ "$tag" != "$version" ]; then
-            echo "Tag v$tag does not match CFBundleShortVersionString $version in Shitsurae/Info.plist" >&2
-            exit 1
+          version="$(python3 -c 'import plistlib; print(plistlib.load(open("Shitsurae/Info.plist", "rb"))["CFBundleShortVersionString"])')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
+            echo "v$version is already released; nothing to do"
+            echo "unreleased=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "unreleased=true" >> "$GITHUB_OUTPUT"
           fi
+
+  release:
+    needs: version
+    if: needs.version.outputs.unreleased == 'true'
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+
+    steps:
+      - uses: actions/checkout@v7
 
       - name: Install SwiftFormat and XcodeGen
         run: brew install swiftformat xcodegen
@@ -91,16 +108,15 @@ jobs:
         run: |
           ditto -c -k --sequesterRsrc --keepParent \
             build/Build/Products/Release/Shitsurae.app \
-            "Shitsurae-${GITHUB_REF_NAME#v}.zip"
+            "Shitsurae-$VERSION.zip"
 
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          gh release create "$GITHUB_REF_NAME" "Shitsurae-$version.zip" \
-            --verify-tag \
-            --title "Shitsurae $version" \
+          gh release create "v$VERSION" "Shitsurae-$VERSION.zip" \
+            --target "$GITHUB_SHA" \
+            --title "Shitsurae $VERSION" \
             --generate-notes
 
       - name: Remove the signing keychain
