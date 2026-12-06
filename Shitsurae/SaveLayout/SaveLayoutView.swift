@@ -71,8 +71,7 @@ struct SaveLayoutView: View {
     }
 
     private func save() {
-        guard canSave else { return }
-        guard (try? model.saveCurrentDock(named: name)) != nil else { return }
+        guard canSave, (try? model.saveCurrentDock(named: name)) != nil else { return }
         dismiss()
     }
 }
